@@ -1,0 +1,95 @@
+name: Supabase Keep Alive
+
+on:
+  schedule:
+    # Programación semanal fija (Lunes y Jueves a las 06:00 UTC)
+    # Garantiza ejecuciones a intervalos regulares de 3 a 4 días (~cada 4-5 días),
+    # evitando los desfaces de fin de mes del selector de día mensual (*/5) y previniendo la pausa de Supabase (máx 7 días).
+    - cron: '0 6 * * 1,4'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    name: Supabase Ping (Keep-Alive)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Validar Secretos y Ejecutar Consulta Keep-Alive
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          echo "=================================================="
+          echo "🚀 Supabase Keep-Alive iniciado"
+          echo "Fecha de ejecución: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "=================================================="
+
+          # 1. Validar que los secretos estén configurados
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "❌ ERROR: Faltan los secretos de GitHub requeridos."
+            echo "Asegúrate de configurar SUPABASE_URL y SUPABASE_ANON_KEY en:"
+            echo "GitHub -> Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+
+          # Limpiar URL en caso de que incluya barra final
+          CLEAN_URL="${SUPABASE_URL%/}"
+          
+          # Extraer hostname seguro para logs informativos sin exponer rutas o claves
+          HOST_DISPLAY=$(echo "$CLEAN_URL" | awk -F[/:] '{print $4}')
+          echo "📍 Endpoint destino: https://${HOST_DISPLAY:-***}/rest/v1/noticias"
+          echo "🔍 Consulta: SELECT id FROM noticias LIMIT 1 (Modo solo lectura)"
+          echo "--------------------------------------------------"
+
+          # 2. Configurar petición y reintentos (máximo 3 intentos)
+          ENDPOINT="${CLEAN_URL}/rest/v1/noticias?select=id&limit=1"
+          MAX_RETRIES=3
+          RETRY_DELAY=5
+          ATTEMPT=1
+          SUCCESS=false
+
+          while [ $ATTEMPT -le $MAX_RETRIES ]; do
+            echo "🔄 Intento $ATTEMPT de $MAX_RETRIES..."
+            
+            # Ejecutar petición HTTPS usando curl silencioso con salida formateada de código HTTP
+            HTTP_RESPONSE=$(curl -s -w "\n%{http_code}" \
+              -X GET "$ENDPOINT" \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              -H "Content-Type: application/json" \
+              --max-time 15)
+
+            # Separar el cuerpo y el código HTTP
+            HTTP_BODY=$(echo "$HTTP_RESPONSE" | sed '$d')
+            HTTP_STATUS=$(echo "$HTTP_RESPONSE" | tail -n1)
+
+            echo "📡 Código HTTP recibido: $HTTP_STATUS"
+
+            if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+              echo "✅ Consulta ejecutada correctamente contra Supabase (HTTP $HTTP_STATUS)"
+              SUCCESS=true
+              break
+            elif [ "$HTTP_STATUS" -eq 401 ] || [ "$HTTP_STATUS" -eq 403 ]; then
+              echo "⚠️ Advertencia de autorización (HTTP $HTTP_STATUS): La clave anon o las políticas RLS requieren verificación."
+              # Aún cuenta como ping activo hacia la infraestructura de Supabase
+              SUCCESS=true
+              break
+            else
+              echo "⚠️ Respuesta inesperada (HTTP $HTTP_STATUS). Reintentando en $RETRY_DELAY segundos..."
+              sleep $RETRY_DELAY
+              ATTEMPT=$((ATTEMPT + 1))
+            fi
+          done
+
+          echo "=================================================="
+          if [ "$SUCCESS" = true ]; then
+            echo "🎉 Supabase Keep-Alive completado con éxito."
+            echo "=================================================="
+            exit 0
+          else
+            echo "❌ Supabase Keep-Alive falló tras $MAX_RETRIES intentos."
+            echo "=================================================="
+            exit 1
+          fi

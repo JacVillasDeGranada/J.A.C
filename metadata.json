@@ -1,0 +1,8 @@
+{
+  "name": "Villas de Granada - Portal Comunitario",
+  "description": "Plataforma oficial de la comunidad de Villas de Granada en Bogotá: noticias, directorio comercial, reserva de salón comunal, PQRS, transparencia, galería y mapa institucional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
